@@ -278,6 +278,26 @@ table.t tbody tr:last-child td{border-bottom:none}
 .gps-btn:hover{background:#f2f2f2}
 .gps-btn.on svg{stroke:#1a73e8}
 .gps-btn svg{width:20px;height:20px;stroke:#444;fill:none;stroke-width:2}
+.tanda-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--dark,#0c282f);color:#fff;padding:12px 15px;border-radius:var(--rad-lg);margin-bottom:14px;font-size:13.5px}
+.b-route{background:#1a73e8;color:#fff;text-decoration:none;border-radius:var(--rad);padding:8px 13px;font-weight:600;font-size:13px;white-space:nowrap}
+.tanda-stop{display:flex;gap:11px;background:#fff;border:1px solid var(--line);border-left-width:4px;border-radius:var(--rad-lg);padding:11px 13px;margin-bottom:9px}
+.tanda-stop.facil{border-left-color:#16a34a}
+.tanda-stop.gordo{border-left-color:#dc2626}
+.tanda-o{background:var(--dark,#0c282f);color:#fff;border-radius:50%;width:30px;height:30px;min-width:30px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+.tanda-stop.gordo .tanda-o{background:#dc2626}
+.tanda-stop.facil .tanda-o{background:#16a34a}
+.tanda-info{flex:1;min-width:0}
+.tanda-info .tn{font-family:'Bricolage Grotesque';font-weight:700;font-size:15px;color:var(--ink)}
+.tanda-info .tr{color:#b45309;font-weight:600;font-size:12px}
+.tanda-info .ts{color:var(--ink-3);font-size:12.5px;margin-top:1px}
+.tanda-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tanda-btns a{text-decoration:none;border-radius:var(--rad);padding:6px 10px;font-size:12.5px;font-weight:600;border:1px solid var(--line-2)}
+.tanda-btns a.call{background:var(--dark,#0c282f);color:#fff;border-color:transparent}
+.tanda-btns a.map{background:#1a73e8;color:#fff;border-color:transparent}
+.tanda-btns a.wa{background:#25d366;color:#fff;border-color:transparent}
+.tanda-btns a.comp{background:#f4eee4;color:#6d4d12}
+.tanda-maptitle{font-family:'Bricolage Grotesque';margin:18px 0 9px;color:var(--ink)}
+#tandaMap{height:440px;width:100%;border:1px solid var(--line);border-radius:var(--rad-lg);z-index:1}
 .pop-name{font-weight:700;font-size:14px;color:var(--ink);font-family:'Bricolage Grotesque'}
 .pop-sub{color:var(--ink-3);font-size:12px;margin:2px 0 8px}
 .pop-acts{display:flex;gap:6px}
@@ -447,6 +467,7 @@ table.t tbody tr:last-child td{border-bottom:none}
           <div class="seg" id="prospView">
             <button class="on" data-mode="tabla">Tabla</button>
             <button data-mode="kanban">Kanban</button>
+            <button data-mode="tanda1">🚶 Tanda 1 (lunes)</button>
           </div>
           <select class="input" id="fEstado" style="width:auto"><option value="">Todos los estados</option><option value="pendiente">Pendiente</option><option value="fui">Fui</option><option value="interesado">Interesado</option><option value="descartado">Descartado</option><option value="vendido">Vendido</option><option value="cliente">Cliente</option></select>
           <select class="input" id="fGrupo" style="width:auto"><option value="">Grupo B y C</option><option value="B">Grupo B</option><option value="C">Grupo C</option></select>
@@ -463,6 +484,15 @@ table.t tbody tr:last-child td{border-bottom:none}
           </table></div></div>
         </div>
         <div id="prospKanban" style="display:none"><div class="kanban" id="kanban"></div></div>
+        <div id="prospTanda" style="display:none">
+          <div class="tanda-head">
+            <div><b>Tanda 1 · Ruta del lunes</b> — 19 paradas en orden de recorrido (~5,6 km). ☀️ fáciles primero (calienta) → 🥇 peces gordos a mediodía.</div>
+            <a class="b-route" id="tandaRouteAll" target="_blank">🚶 Abrir ruta completa en Google Maps</a>
+          </div>
+          <div id="tandaList"></div>
+          <h3 class="tanda-maptitle">📍 Mapa de la tanda (en orden)</h3>
+          <div id="tandaMap"></div>
+        </div>
       </section>
 
       <!-- ============ MAPA ============ -->
@@ -548,7 +578,7 @@ const TRAB_ESTADOS = ['cotizado','en-curso','entregado','cobrado'];
 
 let DATA = {prospectos:[], trabajos:[], tareas:[]};
 let map=null, mapLayer=null, charts={};
-let gpsMarker=null, gpsCircle=null, gpsWatching=false, gpsFirstFix=true;
+let tandaMap=null;
 let prospMode='tabla', taskF='pendientes';
 let mapFilter = new Set(ESTADOS);
 
@@ -833,58 +863,51 @@ function initMap(){
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
     maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
   mapLayer = L.layerGroup().addTo(map);
-  addGpsControl();
-  bindGpsEvents();
+  enableGps(map);
   renderMapChips(); renderMapPins();
   setTimeout(()=>map.invalidateSize(),120);
 }
-/* ---- GPS: mi ubicación en vivo (tipo Google Maps) ---- */
-function addGpsControl(){
+/* ---- GPS reutilizable: mi ubicación en vivo (tipo Google Maps) ---- */
+function enableGps(mapObj){
+  const st={watching:false, first:true, marker:null, circle:null, btn:null};
   const Ctl = L.Control.extend({
     options:{position:'topleft'},
     onAdd:function(){
       const b=L.DomUtil.create('div','gps-btn');
-      b.id='gpsBtn';
       b.title='Mostrar mi ubicación';
       b.innerHTML='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>';
+      st.btn=b;
       L.DomEvent.disableClickPropagation(b);
-      L.DomEvent.on(b,'click',toggleGps);
+      L.DomEvent.on(b,'click',()=>toggle());
       return b;
     }
   });
-  map.addControl(new Ctl());
-}
-function toggleGps(){
-  if(!('geolocation' in navigator)){ toast('Tu navegador no soporta GPS'); return; }
-  if(!window.isSecureContext){
-    toast('El GPS necesita el sitio con candado (https). Abre panel.estudiofaro.cl');
-  }
-  const btn=$('#gpsBtn');
-  if(gpsWatching){
-    map.stopLocate(); gpsWatching=false; btn.classList.remove('on');
-    if(gpsMarker){ map.removeLayer(gpsMarker); gpsMarker=null; }
-    if(gpsCircle){ map.removeLayer(gpsCircle); gpsCircle=null; }
-    return;
-  }
-  gpsWatching=true; gpsFirstFix=true; btn.classList.add('on');
-  toast('Buscando tu ubicación…');
-  map.locate({watch:true, enableHighAccuracy:true, maximumAge:5000, timeout:15000});
-}
-function bindGpsEvents(){
-  map.on('locationfound',e=>{
-    const r=e.accuracy/2;
-    if(!gpsMarker){
-      const icon=L.divIcon({className:'',html:'<div class="gps-dot"></div>',iconSize:[16,16],iconAnchor:[8,8]});
-      gpsMarker=L.marker(e.latlng,{icon,zIndexOffset:1000}).addTo(map).bindPopup('Estás aquí');
-      gpsCircle=L.circle(e.latlng,{radius:r,color:'#1a73e8',fillColor:'#1a73e8',fillOpacity:.08,weight:1}).addTo(map);
-    } else {
-      gpsMarker.setLatLng(e.latlng);
-      gpsCircle.setLatLng(e.latlng).setRadius(r);
+  mapObj.addControl(new Ctl());
+  function toggle(){
+    if(!('geolocation' in navigator)){ toast('Tu navegador no soporta GPS'); return; }
+    if(st.watching){
+      mapObj.stopLocate(); st.watching=false; st.btn.classList.remove('on');
+      if(st.marker){ mapObj.removeLayer(st.marker); st.marker=null; }
+      if(st.circle){ mapObj.removeLayer(st.circle); st.circle=null; }
+      return;
     }
-    if(gpsFirstFix){ map.setView(e.latlng,16); gpsFirstFix=false; }
+    if(!window.isSecureContext) toast('El GPS necesita el sitio con candado (https)');
+    st.watching=true; st.first=true; st.btn.classList.add('on');
+    toast('Buscando tu ubicación…');
+    mapObj.locate({watch:true, enableHighAccuracy:true, maximumAge:5000, timeout:15000});
+  }
+  mapObj.on('locationfound',e=>{
+    if(!st.watching) return;
+    const r=e.accuracy/2;
+    if(!st.marker){
+      const icon=L.divIcon({className:'',html:'<div class="gps-dot"></div>',iconSize:[16,16],iconAnchor:[8,8]});
+      st.marker=L.marker(e.latlng,{icon,zIndexOffset:1000}).addTo(mapObj).bindPopup('Estás aquí');
+      st.circle=L.circle(e.latlng,{radius:r,color:'#1a73e8',fillColor:'#1a73e8',fillOpacity:.08,weight:1}).addTo(mapObj);
+    } else { st.marker.setLatLng(e.latlng); st.circle.setLatLng(e.latlng).setRadius(r); }
+    if(st.first){ mapObj.setView(e.latlng,16); st.first=false; }
   });
-  map.on('locationerror',e=>{
-    gpsWatching=false; $('#gpsBtn')?.classList.remove('on');
+  mapObj.on('locationerror',e=>{
+    st.watching=false; st.btn&&st.btn.classList.remove('on');
     const msg = (e.code===1||/denied/i.test(e.message)) ? 'Permiso de ubicación denegado'
       : (!window.isSecureContext) ? 'GPS bloqueado: el sitio necesita https (candado)'
       : 'No se pudo obtener tu ubicación';
@@ -922,6 +945,72 @@ function renderMapPins(){
     if(a) a.onclick=e=>{ e.preventDefault(); openDrawer(a.dataset.ficha); };
   });
   if(!pts.length && DATA.prospectos.length) toast('Ningún prospecto con coordenadas en el filtro actual');
+}
+
+/* ============ TANDA 1 · ruta del lunes (19 paradas en orden) ============ */
+const TANDA1=[
+ {o:1,cat:'facil',n:'Central Arranque',rv:'⭐4',a:'Cristóbal Colón 469',s:'web caída total · repuestos',tel:'940356038',lat:-29.899728099999994,lng:-71.250057,comp:[['Olivares Repuestos','https://olivaresrepuestos.cl/'],['Baterías La Serena','https://www.bateriaslaserena.cl/'],['V-Garage','https://vgarage.cl/']]},
+ {o:2,cat:'facil',n:'Casa Zavala',rv:'⭐4',a:'Arturo Prat 473',s:'dominio parked · necesita web nueva',tel:'',lat:-29.902154899999996,lng:-71.2502659,comp:[]},
+ {o:3,cat:'facil',n:'Peluquería Estilo Paola',rv:'⭐0',a:'Cordovez 540 local 120',s:'web 404 · de pasada',tel:'989932719',lat:-29.902963600000003,lng:-71.2494169,comp:[['Prisma Salón','https://prismasalonls.com/'],['Matiz','https://www.matiz.cl/']]},
+ {o:4,cat:'facil',n:'Hospedaje La Abuela',rv:'⭐31',a:'Matta 626',s:'dominio muerto total',tel:'954090610',lat:-29.9050516,lng:-71.2482644,comp:[['Hotel Costa Real','https://www.costareal.cl/']]},
+ {o:5,cat:'facil',n:'Amaral Propiedades',rv:'⭐0',a:'Juan de Dios Peni 431',s:'dominio muerto (confirmar que opere)',tel:'999691965',lat:-29.905158,lng:-71.2517603,comp:[['La Serena Propiedades','https://laserenapropiedades.cl/'],['Ocaranza','https://www.ocaranzapropiedades.com/'],['Medher','https://www.medherpropiedades.cl/']]},
+ {o:6,cat:'facil',n:'Peluquería La Pasarela',rv:'⭐5',a:'Fco de Aguirre 327',s:'tienda Jumpseller 404',tel:'972374481',lat:-29.90617,lng:-71.25292,comp:[['Prisma Salón','https://prismasalonls.com/'],['Matiz','https://www.matiz.cl/']]},
+ {o:7,cat:'facil',n:'Empire Beard',rv:'⭐69',a:'P.P. Muñoz 520',s:'dominio muerto (5★) · barbería',tel:'964211413',lat:-29.903774,lng:-71.254085,comp:[['Prisma Salón','https://prismasalonls.com/'],['Matiz','https://www.matiz.cl/']]},
+ {o:8,cat:'facil',n:'DulcePan',rv:'⭐162',a:'Amunátegui 930',s:'menú da 404 · pastelería casual',tel:'967451894',lat:-29.910036599999998,lng:-71.24526399999999,comp:[['Pastelería Cony','https://www.pasteleriacony.cl/'],['Dorta','https://dorta.cl/']]},
+ {o:9,cat:'gordo',n:'Vi-Med (estética)',rv:'⭐54',a:'Larraín Alcalde 1146',s:'404 + 11k IG · clínica',tel:'512677266',lat:-29.911132900000002,lng:-71.2485666,comp:[]},
+ {o:10,cat:'gordo',n:'Clínica Dental Art',rv:'⭐39',a:'Av. Balmaceda 985',s:'caída · ticket dental',tel:'963271545',lat:-29.908559099999998,lng:-71.2501594,comp:[]},
+ {o:11,cat:'gordo',n:'Hostal Jofré',rv:'⭐122',a:'Regimiento Coquimbo 964',s:'web 2013 en Flash',tel:'968013501',lat:-29.9084081,lng:-71.25184890000001,comp:[]},
+ {o:12,cat:'gordo',n:'Hostal Las Luces',rv:'⭐155',a:'Andrés Bello 995',s:'caída 522',tel:'962365860',lat:-29.9087028,lng:-71.2540054,comp:[]},
+ {o:13,cat:'gordo',n:'Hostal La Serena',rv:'⭐271',a:'Andrés Bello 1081',s:'reserva directa',tel:'512787871',lat:-29.909641899999997,lng:-71.254127,comp:[]},
+ {o:14,cat:'gordo',n:'Viajes Mirador',rv:'⭐1',a:'Matta 518',s:'dominio SECUESTRADO (casino)',tel:'993230247',lat:-29.903719300000002,lng:-71.2526613,comp:[]},
+ {o:15,cat:'gordo',n:'Café Energía',rv:'⭐171',a:'Av. Balmaceda 487',s:'precios en USD + reseñas falsas',tel:'958138805',lat:-29.902917,lng:-71.25003149999999,comp:[]},
+ {o:16,cat:'gordo',n:'Hacienda Santa Mónica',rv:'⭐24',a:'Cordovez 540',s:'web vieja · inmobiliaria',tel:'512222625',lat:-29.902963600000003,lng:-71.2494169,comp:[]},
+ {o:17,cat:'gordo',n:'Rincón Oriental',rv:'⭐103',a:"O'Higgins 570",s:"'web' = captcha UberEats",tel:'512225553',lat:-29.904044600000002,lng:-71.2484684,comp:[]},
+ {o:18,cat:'gordo',n:'Gastronomía Regional',rv:'⭐243',a:'Cienfuegos 696',s:'error 500 en pantalla',tel:'961900758',lat:-29.905693499999998,lng:-71.24840329999999,comp:[]},
+ {o:19,cat:'gordo',n:'Dónde El Guatón',rv:'⭐1649',a:'Brasil 750',s:'web muerta total · PEZ GORDO',tel:'512211519',lat:-29.9006227,lng:-71.246017,comp:[]},
+];
+function tandaRouteUrl(){
+  const c=TANDA1.map(p=>p.lat+','+p.lng);
+  const origin=c[0], dest=c[c.length-1], wp=c.slice(1,-1).join('|');
+  return `https://www.google.com/maps/dir/?api=1&travelmode=walking&origin=${origin}&destination=${dest}&waypoints=${wp}`;
+}
+function renderTanda(){
+  $('#tandaRouteAll').href=tandaRouteUrl();
+  $('#tandaList').innerHTML=TANDA1.map(p=>{
+    const wa=waUrl(p.tel), tel=p.tel?`tel:${p.tel}`:'';
+    const comp=p.comp.map(c=>`<a class="comp" href="${c[1]}" target="_blank" rel="noopener">🌐 ${esc(c[0])}</a>`).join('');
+    return `<div class="tanda-stop ${p.cat}">
+      <div class="tanda-o">${p.o}</div>
+      <div class="tanda-info">
+        <div class="tn">${p.cat==='facil'?'☀️':'🥇'} ${esc(p.n)} <span class="tr">${p.rv}</span></div>
+        <div class="ts">${esc(p.a)} · ${esc(p.s)}</div>
+        <div class="tanda-btns">
+          ${tel?`<a class="call" href="${tel}">📞 Llamar</a>`:''}
+          ${wa?`<a class="wa" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}
+          <a class="map" href="https://maps.google.com/?q=${p.lat},${p.lng}" target="_blank" rel="noopener">📍 Maps</a>
+          ${comp}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  initTandaMap();
+}
+function initTandaMap(){
+  if(tandaMap){ tandaMap.invalidateSize(); return; }
+  tandaMap=L.map('tandaMap',{zoomControl:true}).setView([-29.905,-71.249],15);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(tandaMap);
+  const pts=[];
+  TANDA1.forEach(p=>{
+    const color=p.cat==='facil'?'#16a34a':'#dc2626';
+    const icon=L.divIcon({className:'',html:`<div style="background:${color};color:#fff;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)">${p.o}</div>`,iconSize:[26,26],iconAnchor:[13,13]});
+    L.marker([p.lat,p.lng],{icon}).addTo(tandaMap)
+      .bindPopup(`<div class="pop-name">#${p.o} ${esc(p.n)}</div><div class="pop-sub">${esc(p.a)} · ${p.rv}</div><div class="pop-acts"><a href="https://maps.google.com/?q=${p.lat},${p.lng}" target="_blank" rel="noopener">Maps</a></div>`);
+    pts.push([p.lat,p.lng]);
+  });
+  L.polyline(pts,{color:'#0c282f',weight:3,opacity:.5,dashArray:'6 6'}).addTo(tandaMap);
+  tandaMap.fitBounds(pts,{padding:[30,30]});
+  enableGps(tandaMap);
+  setTimeout(()=>tandaMap.invalidateSize(),140);
 }
 
 /* ============ TRABAJOS ============ */
@@ -1154,7 +1243,8 @@ function wireUI(){
     prospMode=b.dataset.mode;
     $('#prospTabla').style.display = prospMode==='tabla'?'':'none';
     $('#prospKanban').style.display = prospMode==='kanban'?'':'none';
-    renderProspectos();
+    $('#prospTanda').style.display = prospMode==='tanda1'?'':'none';
+    if(prospMode==='tanda1') renderTanda(); else renderProspectos();
   });
   ['fEstado','fGrupo'].forEach(id=>$('#'+id).onchange=renderProspectos);
   $('#fSearch').oninput=renderProspectos;

@@ -296,6 +296,19 @@ table.t tbody tr:last-child td{border-bottom:none}
 .tanda-btns a.map{background:#1a73e8;color:#fff;border-color:transparent}
 .tanda-btns a.wa{background:#25d366;color:#fff;border-color:transparent}
 .tanda-btns a.comp{background:#f4eee4;color:#6d4d12}
+.tanda-stop.visited{background:#f3faf6;border-left-color:#16a34a}
+.tanda-note{margin-top:9px;padding-top:9px;border-top:1px dashed var(--line)}
+.tanda-note .vres{font:inherit;font-size:12.5px;padding:5px 8px;border:1px solid var(--line-2);border-radius:var(--rad);background:#fff;margin-bottom:6px}
+.tanda-note .vnota{width:100%;font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line-2);border-radius:var(--rad);resize:vertical;color:var(--ink)}
+.vrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.vsaved{font-size:11.5px;color:var(--ink-3)}
+.vsave{font:inherit;font-size:12.5px;font-weight:600;background:var(--teal,#1f7a74);color:#fff;border:none;border-radius:var(--rad);padding:6px 14px;cursor:pointer}
+.vsave:hover{filter:brightness(1.08)}
+.vsave:disabled{opacity:.6;cursor:default}
+.vbadge{font-size:11px;font-weight:600;color:var(--ink-3)}
+.vbadge.res-interesado,.vbadge.res-vendido{color:#16a34a}
+.vbadge.res-no-interesado,.vbadge.res-cerrado{color:#b91c1c}
+.vbadge.res-volver,.vbadge.res-no-estaba{color:#b45309}
 .tanda-maptitle{font-family:'Bricolage Grotesque';margin:18px 0 9px;color:var(--ink)}
 #tandaMap{height:440px;width:100%;border:1px solid var(--line);border-radius:var(--rad-lg);z-index:1}
 .pop-name{font-weight:700;font-size:14px;color:var(--ink);font-family:'Bricolage Grotesque'}
@@ -576,7 +589,7 @@ const ESTADOS = ['pendiente','fui','interesado','vendido','cliente','descartado'
 const ESTADO_COLOR = {pendiente:'#859398',fui:'#1f5f9c',interesado:'#9a6700',descartado:'#9a8f8f',vendido:'#16794f',cliente:'#0e6e52'};
 const TRAB_ESTADOS = ['cotizado','en-curso','entregado','cobrado'];
 
-let DATA = {prospectos:[], trabajos:[], tareas:[]};
+let DATA = {prospectos:[], trabajos:[], tareas:[], visitas:[]};
 let map=null, mapLayer=null, charts={};
 let tandaMap=null;
 let prospMode='tabla', taskF='pendientes';
@@ -636,12 +649,13 @@ function showApp(){
 async function loadAll(){
   renderSkeletons();
   try{
-    const [pr,tr,ta] = await Promise.all([
+    const [pr,tr,ta,vi] = await Promise.all([
       pb.collection('prospectos').getFullList({sort:'-prioridad'}),
       pb.collection('trabajos').getFullList({sort:'-created'}),
       pb.collection('tareas').getFullList({sort:'fecha'}),
+      pb.collection('visitas').getFullList().catch(()=>[]),
     ]);
-    DATA.prospectos=pr; DATA.trabajos=tr; DATA.tareas=ta;
+    DATA.prospectos=pr; DATA.trabajos=tr; DATA.tareas=ta; DATA.visitas=vi;
     renderAll();
   }catch(ex){
     console.error(ex);
@@ -974,15 +988,21 @@ function tandaRouteUrl(){
   const origin=c[0], dest=c[c.length-1], wp=c.slice(1,-1).join('|');
   return `https://www.google.com/maps/dir/?api=1&travelmode=walking&origin=${origin}&destination=${dest}&waypoints=${wp}`;
 }
+const VISITA_RES=[['pendiente','⏳ Pendiente'],['no-estaba','🚪 No estaba'],['interesado','😀 Interesado'],['no-interesado','😕 No interesado'],['volver','🔁 Volver'],['vendido','✅ Vendido'],['cerrado','🚫 Cerrado']];
+function getVisita(parada){ return DATA.visitas.find(v=>+v.parada===+parada); }
 function renderTanda(){
   $('#tandaRouteAll').href=tandaRouteUrl();
   $('#tandaList').innerHTML=TANDA1.map(p=>{
     const wa=waUrl(p.tel), tel=p.tel?`tel:${p.tel}`:'';
     const comp=p.comp.map(c=>`<a class="comp" href="${c[1]}" target="_blank" rel="noopener">🌐 ${esc(c[0])}</a>`).join('');
-    return `<div class="tanda-stop ${p.cat}">
+    const v=getVisita(p.o)||{};
+    const res=v.resultado||'pendiente';
+    const opts=VISITA_RES.map(r=>`<option value="${r[0]}" ${res===r[0]?'selected':''}>${r[1]}</option>`).join('');
+    const done = res!=='pendiente' || (v.nota||'').trim();
+    return `<div class="tanda-stop ${p.cat} ${done?'visited':''}" data-parada="${p.o}">
       <div class="tanda-o">${p.o}</div>
       <div class="tanda-info">
-        <div class="tn">${p.cat==='facil'?'☀️':'🥇'} ${esc(p.n)} <span class="tr">${p.rv}</span></div>
+        <div class="tn">${p.cat==='facil'?'☀️':'🥇'} ${esc(p.n)} <span class="tr">${p.rv}</span> <span class="vbadge res-${res}">${(VISITA_RES.find(r=>r[0]===res)||['',''])[1]}</span></div>
         <div class="ts">${esc(p.a)} · ${esc(p.s)}</div>
         <div class="tanda-btns">
           ${tel?`<a class="call" href="${tel}">📞 Llamar</a>`:''}
@@ -990,10 +1010,44 @@ function renderTanda(){
           <a class="map" href="https://maps.google.com/?q=${p.lat},${p.lng}" target="_blank" rel="noopener">📍 Maps</a>
           ${comp}
         </div>
+        <div class="tanda-note">
+          <select class="vres">${opts}</select>
+          <textarea class="vnota" rows="2" placeholder="Notas de la visita: con quién hablaste, qué dijo, próximo paso…">${esc(v.nota||'')}</textarea>
+          <div class="vrow">
+            <span class="vsaved">${v.fecha?'Guardado · '+esc(v.fecha):''}</span>
+            <button class="vsave">Guardar</button>
+          </div>
+        </div>
       </div>
     </div>`;
   }).join('');
+  wireTandaNotes();
   initTandaMap();
+}
+function wireTandaNotes(){
+  $$('#tandaList .tanda-stop').forEach(card=>{
+    const parada=+card.dataset.parada;
+    const btn=card.querySelector('.vsave');
+    btn.onclick=async ()=>{
+      const resultado=card.querySelector('.vres').value;
+      const nota=card.querySelector('.vnota').value.trim();
+      const p=TANDA1.find(x=>x.o===parada);
+      const fecha=new Date().toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+      btn.disabled=true; btn.textContent='Guardando…';
+      const payload={parada, negocio:p.n, resultado, nota, fecha};
+      try{
+        const ex=getVisita(parada);
+        if(ex){ const r=await pb.collection('visitas').update(ex.id,payload); Object.assign(ex,r); }
+        else { const r=await pb.collection('visitas').create(payload); DATA.visitas.push(r); }
+        card.querySelector('.vsaved').textContent='Guardado · '+fecha;
+        const badge=card.querySelector('.vbadge');
+        badge.className='vbadge res-'+resultado; badge.textContent=(VISITA_RES.find(r=>r[0]===resultado)||['',''])[1];
+        card.classList.toggle('visited', resultado!=='pendiente'||!!nota);
+        toast(`${p.n}: visita guardada`,'ok');
+      }catch(ex){ console.error(ex); toast('No se pudo guardar la nota','err'); }
+      btn.disabled=false; btn.textContent='Guardar';
+    };
+  });
 }
 function initTandaMap(){
   if(tandaMap){ tandaMap.invalidateSize(); return; }

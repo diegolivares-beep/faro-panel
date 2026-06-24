@@ -271,6 +271,13 @@ table.t tbody tr:last-child td{border-bottom:none}
 #map{height:calc(100vh - 200px);min-height:420px;width:100%;border:1px solid var(--line);border-radius:var(--rad-lg);z-index:1}
 .leaflet-popup-content{margin:11px 13px;font-family:'Hanken Grotesk'}
 .pin{width:18px;height:18px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.gps-dot{width:16px;height:16px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.35),0 1px 5px rgba(0,0,0,.4)}
+.gps-dot::after{content:"";position:absolute;left:50%;top:50%;width:16px;height:16px;border-radius:50%;background:rgba(26,115,232,.45);transform:translate(-50%,-50%);animation:gpsPulse 1.8s ease-out infinite}
+@keyframes gpsPulse{0%{opacity:.7;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-50%) scale(3.6)}}
+.gps-btn{background:#fff;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.gps-btn:hover{background:#f2f2f2}
+.gps-btn.on svg{stroke:#1a73e8}
+.gps-btn svg{width:20px;height:20px;stroke:#444;fill:none;stroke-width:2}
 .pop-name{font-weight:700;font-size:14px;color:var(--ink);font-family:'Bricolage Grotesque'}
 .pop-sub{color:var(--ink-3);font-size:12px;margin:2px 0 8px}
 .pop-acts{display:flex;gap:6px}
@@ -541,6 +548,7 @@ const TRAB_ESTADOS = ['cotizado','en-curso','entregado','cobrado'];
 
 let DATA = {prospectos:[], trabajos:[], tareas:[]};
 let map=null, mapLayer=null, charts={};
+let gpsMarker=null, gpsCircle=null, gpsWatching=false, gpsFirstFix=true;
 let prospMode='tabla', taskF='pendientes';
 let mapFilter = new Set(ESTADOS);
 
@@ -825,8 +833,63 @@ function initMap(){
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
     maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
   mapLayer = L.layerGroup().addTo(map);
+  addGpsControl();
+  bindGpsEvents();
   renderMapChips(); renderMapPins();
   setTimeout(()=>map.invalidateSize(),120);
+}
+/* ---- GPS: mi ubicación en vivo (tipo Google Maps) ---- */
+function addGpsControl(){
+  const Ctl = L.Control.extend({
+    options:{position:'topleft'},
+    onAdd:function(){
+      const b=L.DomUtil.create('div','gps-btn');
+      b.id='gpsBtn';
+      b.title='Mostrar mi ubicación';
+      b.innerHTML='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>';
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b,'click',toggleGps);
+      return b;
+    }
+  });
+  map.addControl(new Ctl());
+}
+function toggleGps(){
+  if(!('geolocation' in navigator)){ toast('Tu navegador no soporta GPS'); return; }
+  if(!window.isSecureContext){
+    toast('El GPS necesita el sitio con candado (https). Abre panel.estudiofaro.cl');
+  }
+  const btn=$('#gpsBtn');
+  if(gpsWatching){
+    map.stopLocate(); gpsWatching=false; btn.classList.remove('on');
+    if(gpsMarker){ map.removeLayer(gpsMarker); gpsMarker=null; }
+    if(gpsCircle){ map.removeLayer(gpsCircle); gpsCircle=null; }
+    return;
+  }
+  gpsWatching=true; gpsFirstFix=true; btn.classList.add('on');
+  toast('Buscando tu ubicación…');
+  map.locate({watch:true, enableHighAccuracy:true, maximumAge:5000, timeout:15000});
+}
+function bindGpsEvents(){
+  map.on('locationfound',e=>{
+    const r=e.accuracy/2;
+    if(!gpsMarker){
+      const icon=L.divIcon({className:'',html:'<div class="gps-dot"></div>',iconSize:[16,16],iconAnchor:[8,8]});
+      gpsMarker=L.marker(e.latlng,{icon,zIndexOffset:1000}).addTo(map).bindPopup('Estás aquí');
+      gpsCircle=L.circle(e.latlng,{radius:r,color:'#1a73e8',fillColor:'#1a73e8',fillOpacity:.08,weight:1}).addTo(map);
+    } else {
+      gpsMarker.setLatLng(e.latlng);
+      gpsCircle.setLatLng(e.latlng).setRadius(r);
+    }
+    if(gpsFirstFix){ map.setView(e.latlng,16); gpsFirstFix=false; }
+  });
+  map.on('locationerror',e=>{
+    gpsWatching=false; $('#gpsBtn')?.classList.remove('on');
+    const msg = (e.code===1||/denied/i.test(e.message)) ? 'Permiso de ubicación denegado'
+      : (!window.isSecureContext) ? 'GPS bloqueado: el sitio necesita https (candado)'
+      : 'No se pudo obtener tu ubicación';
+    toast(msg);
+  });
 }
 function renderMapChips(){
   $('#mapChips').innerHTML = ESTADOS.map(e=>`

@@ -480,7 +480,7 @@ function start(){
 function recargar(){
   var flt = "filter=" + encodeURIComponent("catalogo='" + S.catalogo.id + "'");
   return Promise.all([
-    getFullList("cat_categorias", flt + "&sort=orden,created"),
+    getFullList("cat_categorias", flt + "&sort=orden,nombre"),
     getFullList("cat_marcas",     flt + "&sort=orden,nombre"),
     getFullList("cat_modelos",    flt + "&sort=nombre"),
     getFullList("cat_productos",  flt + "&sort=orden,nombre")
